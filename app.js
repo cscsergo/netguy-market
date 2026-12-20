@@ -220,10 +220,40 @@
       `</a></li>`;
   }
 
+  /* A kezdőlap fő száma: az euró árfolyama, 30 napos görbével. */
+  function heroCurve(s) {
+    const W = 320, H = 46;
+    let lo = Infinity, hi = -Infinity;
+    for (const p of s) { if (p.v < lo) lo = p.v; if (p.v > hi) hi = p.v; }
+    if (hi === lo) { hi += 1; lo -= 1; }
+    const pts = s.map((p, i) => `${(i / (s.length - 1) * W).toFixed(1)},${(3 + (hi - p.v) / (hi - lo) * (H - 6)).toFixed(1)}`);
+    return `<svg class="hero-curve" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">` +
+      `<polyline points="${pts.join(' ')}" fill="none" vector-effect="non-scaling-stroke"/></svg>`;
+  }
+  function renderHero() {
+    const host = $('hero'), v = view('EUR');
+    if (!v) {
+      host.innerHTML = groupState('EUR').status === 'error'
+        ? '<p class="hero-label">Az euró árfolyama most nem érhető el.</p>'
+        : '<p class="hero-label">Egy euró ma</p><span class="skel hero-skel"></span>';
+      return;
+    }
+    const s30 = sliceRange(v.s, 30), ch30 = changeOver(v.s, 30);
+    host.innerHTML =
+      `<a class="hero-link" href="#EUR" aria-label="Euró: ${fmt(v.last.v, 4)} lej, részletek">` +
+      `<p class="hero-label">Egy euró ma</p>` +
+      `<p class="hero-num gold">${fmt(v.last.v, 4)}</p>` +
+      `<p class="hero-cur">lej</p></a>` +
+      `<p class="hero-change"><span class="${dir(v.delta)}">${pct(v.deltaPct)}</span> az előző jegyzés óta, ` +
+      `<span class="${dir(ch30)}">${pct(ch30)}</span> egy hónap alatt</p>` +
+      (s30.length > 1 ? heroCurve(s30) : '');
+  }
+
   function renderHome() {
     $('today').textContent = new Date().toLocaleDateString('hu-HU', {
       timeZone: 'Europe/Bucharest', year: 'numeric', month: 'long', day: 'numeric', weekday: 'long'
     });
+    renderHero();
     $('lists').innerHTML = GROUPS.map(gr => {
       const sub = gr.id === 'crypto'
         ? `<span class="seg seg-mini" role="group" aria-label="Kripto pénznem">${['USD', 'RON'].map(c =>
@@ -477,7 +507,7 @@
   }
   function toggleTheme() {
     const root = document.documentElement;
-    const isDark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    const isDark = root.dataset.theme !== 'light'; // a sötét márvány az alapértelmezett
     root.dataset.theme = isDark ? 'light' : 'dark';
     try { localStorage.setItem('ngm-theme', root.dataset.theme); } catch (e) {}
     applyThemeColor();
