@@ -274,13 +274,18 @@
     $('cAmt').addEventListener('input', () => { prefs.amount = $('cAmt').value; savePrefs(); renderConverter(); });
     $('cFrom').addEventListener('change', () => { prefs.from = $('cFrom').value; savePrefs(); renderConverter(); });
     $('cTo').addEventListener('change', () => { prefs.to = $('cTo').value; savePrefs(); renderConverter(); });
-    $('convBtn').addEventListener('click', () => {
-      const open = $('convBody').hidden;
+    /* Telefonon teljes képernyőn nyílik, felül a mezőkkel, hogy a billentyűzet ne takarja. */
+    const toggleConv = open => {
+      document.documentElement.classList.toggle('conv-open', open);
       $('convBody').hidden = !open;
       $('convBtn').textContent = open ? 'Kész' : 'Átváltás';
       $('convBtn').setAttribute('aria-expanded', String(open));
       if (open) { $('cAmt').focus({ preventScroll: true }); $('cAmt').select(); }
-    });
+      else if (document.activeElement) document.activeElement.blur();
+    };
+    $('convBtn').addEventListener('click', () => toggleConv($('convBody').hidden));
+    $('cAmt').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('convBody').hidden) toggleConv(false); });
     $('cSwap').addEventListener('click', () => {
       [prefs.from, prefs.to] = [prefs.to, prefs.from];
       $('cFrom').value = prefs.from; $('cTo').value = prefs.to; savePrefs(); renderConverter();
