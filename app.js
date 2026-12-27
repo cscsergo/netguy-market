@@ -191,6 +191,8 @@
   /* ---------- Kezdőlap ---------- */
   function groupState(sym) { return state.groups[META[sym].group]; }
 
+  /* Változás címkéje: plusz zöld, mínusz piros, a változatlan szürke. */
+  const chg = p => `<span class="chg ${!Number.isFinite(p) || Math.abs(p) < 0.005 ? 'same' : p > 0 ? 'plus' : 'minus'}">${pct(p)}</span>`;
   const badgeHtml = sym => `<span class="badge b-${sym.toLowerCase()}" aria-hidden="true">${META[sym].badge}</span>`;
 
   function rowHtml(sym) {
@@ -204,7 +206,7 @@
     }
     const price = `${fmt(v.last.v, sym === 'CRO' ? 4 : META[sym].dig)} ${money(v.cur)}`;
     return `<li><a class="row" href="#${sym}">${badgeHtml(sym)}<span class="row-name">${name}</span>` +
-      `<span class="row-val"><b>${price}</b><small>${g.status === 'error' ? 'mentett adat, ' : ''}${pct(v.deltaPct)}</small></span></a></li>`;
+      `<span class="row-val"><b>${price}</b><small>${g.status === 'error' ? 'mentett adat ' : ''}${chg(v.deltaPct)}</small></span></a></li>`;
   }
 
   /* Az euró ege: a jel a felhőn vagy a napon ül. */
@@ -239,7 +241,7 @@
     const w = weather(v.deltaPct), t = zoneTitle(w);
     host.innerHTML = `<a class="hero-link" href="#EUR">${sceneSvg(w)}` +
       `<p class="hero-label">Euró: ${t[0].toLowerCase() + t.slice(1)}</p>` +
-      `<p class="hero-line"><span class="hero-num">${fmt(v.last.v, 4)}</span><span class="hero-change">${pct(v.deltaPct)}</span></p></a>`;
+      `<p class="hero-line"><span class="hero-num">${fmt(v.last.v, 4)}</span><span class="hero-change">${chg(v.deltaPct)}</span></p></a>`;
   }
 
   const curButtons = () => ['USD', 'RON'].map(c =>
@@ -335,7 +337,7 @@
         <div class="d-price">
           <p class="d-weather">${zoneTitle(weather(v.deltaPct))}</p>
           <div class="d-num"><span class="num">${fmt(v.last.v, dg)}</span><span class="cur">${money(v.cur)}</span></div>
-          <p class="d-change"><span class="chip">${signed(v.delta, dg)} ${money(v.cur)} (${pct(v.deltaPct)})</span>
+          <p class="d-change"><span class="chip">${signed(v.delta, dg)} ${money(v.cur)}</span>${chg(v.deltaPct)}
             <span class="muted">${v.prev ? 'előző: ' + shortDate(v.prev.d) : ''}</span></p>
           <p class="muted d-asof">${asOf}${g.status === 'error' ? ', <span class="tag">mentett adat</span>' : ''}</p>
         </div>
