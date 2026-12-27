@@ -1,23 +1,31 @@
-/* NetguY Market 2.2 – felület. */
+/* NetguY Market 3.0 – felület: árfolyam-időjárás. */
 (() => {
   'use strict';
   const { loadAll, fxAt, back } = window.MarketData;
 
   /* ---------- Eszközök ---------- */
-  const GROUPS = [
-    { id: 'fx', title: 'Devizák', sub: 'BNR hivatalos árfolyam · RON', syms: ['EUR', 'USD', 'GBP', 'HUF'] },
-    { id: 'XAU', title: 'Nemesfém', sub: 'BNR · lej/gramm', syms: ['XAU'] },
-    { id: 'crypto', title: 'Kripto', sub: 'Piaci ár', syms: ['BTC', 'ETH', 'CRO'] }
+  const ORDER = ['USD', 'GBP', 'HUF', 'XAU', 'BTC', 'ETH', 'CRO']; // az euró külön, a fejlécben
+  const HOME_NAME = { USD: 'Dollár', GBP: 'Font', HUF: '100 forint', XAU: 'Arany, 1 g', BTC: 'Bitcoin', ETH: 'Ether', CRO: 'Cronos' };
+  /* Időjárás: a legutóbbi napi változás százalékából. */
+  const ZONES = [
+    { id: 'storm', title: 'Viharos, nagyot esik' },
+    { id: 'rain', title: 'Esős, lefelé tart' },
+    { id: 'cloud', title: 'Felhős, alig mozdul' },
+    { id: 'part', title: 'Napos, kis felhővel' },
+    { id: 'sun', title: 'Ragyogó napsütés' }
   ];
+  const weather = p => !Number.isFinite(p) || Math.abs(p) < 0.1 ? 'cloud' : p >= 1 ? 'sun' : p > 0 ? 'part' : p <= -1 ? 'storm' : 'rain';
+  const zoneTitle = id => ZONES.find(z => z.id === id).title;
+  const money = cur => cur === 'RON' ? 'lej' : '$';
   const META = {
     EUR: { name: 'Euró', badge: '€', unit: 1, unitLabel: '1 EUR', dig: 4, group: 'fx', kind: 'fx' },
     USD: { name: 'Amerikai dollár', badge: '$', unit: 1, unitLabel: '1 USD', dig: 4, group: 'fx', kind: 'fx' },
     GBP: { name: 'Angol font', badge: '£', unit: 1, unitLabel: '1 GBP', dig: 4, group: 'fx', kind: 'fx' },
     HUF: { name: 'Magyar forint', badge: 'Ft', unit: 100, unitLabel: '100 HUF', dig: 4, group: 'fx', kind: 'fx' },
-    XAU: { name: 'Arany', badge: 'Au', unit: 1, unitLabel: '1 gramm · 24K', dig: 2, group: 'XAU', kind: 'gold' },
+    XAU: { name: 'Arany', badge: 'Au', unit: 1, unitLabel: '1 gramm, 24 karát', dig: 2, group: 'XAU', kind: 'gold' },
     BTC: { name: 'Bitcoin', badge: '₿', unit: 1, unitLabel: '1 BTC', dig: 2, group: 'BTC', kind: 'crypto' },
     ETH: { name: 'Ethereum', badge: 'Ξ', unit: 1, unitLabel: '1 ETH', dig: 2, group: 'ETH', kind: 'crypto' },
-    CRO: { name: 'Cronos', badge: 'CRO', unit: 1, unitLabel: '1 CRO · Crypto.com', dig: 5, group: 'CRO', kind: 'crypto' }
+    CRO: { name: 'Cronos', badge: 'CRO', unit: 1, unitLabel: '1 CRO, Crypto.com', dig: 5, group: 'CRO', kind: 'crypto' }
   };
   const NOTES = {
     fx: 'Hivatalos BNR referencia-árfolyam. Hétvégén és ünnepnapon nincs új jegyzés.',
@@ -151,7 +159,7 @@
     state.loading = false;
     state.lastRefresh = Date.now();
     document.body.classList.remove('is-loading');
-    renderStatus();
+    if (state.route) renderStatus(); else render();
   }
 
   /* ---------- Fejléc állapot ---------- */
@@ -161,7 +169,7 @@
     const errs = Object.entries(state.groups).filter(([, g]) => g.status === 'error');
     let cls, text;
     if (state.loading) { cls = 'loading'; text = 'Frissítés…'; }
-    else if (!navigator.onLine) { cls = 'warn'; text = 'Offline · mentett adat'; }
+    else if (!navigator.onLine) { cls = 'warn'; text = 'Offline, mentett adat'; }
     else if (errs.length) { cls = 'warn'; text = `${errs.length} forrás nem elérhető`; }
     else if (state.lastRefresh) { cls = 'ok'; text = 'Frissítve ' + timeOf(state.lastRefresh); }
     else { cls = 'loading'; text = 'Betöltés…'; }
@@ -180,101 +188,97 @@
   const symsOfGroup = k => k === 'fx' ? ['EUR', 'USD', 'GBP', 'HUF'] : [k];
   const hasAny = k => symsOfGroup(k).some(s => state.assets[s]);
 
-  /* ---------- Sparkline ---------- */
-  function spark(s, cls) {
-    if (!s || s.length < 2) return '<span class="spark"></span>';
-    const W = 96, H = 32;
-    let lo = Infinity, hi = -Infinity;
-    for (const p of s) { if (p.v < lo) lo = p.v; if (p.v > hi) hi = p.v; }
-    if (hi === lo) { hi += 1; lo -= 1; }
-    const pts = s.map((p, i) => `${(i / (s.length - 1) * W).toFixed(1)},${(2 + (hi - p.v) / (hi - lo) * (H - 4)).toFixed(1)}`);
-    return `<svg class="spark ${cls}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">` +
-      `<polyline points="${pts.join(' ')}" fill="none" vector-effect="non-scaling-stroke"/></svg>`;
-  }
-
   /* ---------- Kezdőlap ---------- */
   function groupState(sym) { return state.groups[META[sym].group]; }
 
+  const badgeHtml = sym => `<span class="badge b-${sym.toLowerCase()}" aria-hidden="true">${META[sym].badge}</span>`;
+
   function rowHtml(sym) {
-    const m = META[sym], v = view(sym), g = groupState(sym);
-    const badge = `<span class="badge b-${sym.toLowerCase()}" aria-hidden="true">${m.badge}</span>`;
+    const v = view(sym), g = groupState(sym), name = HOME_NAME[sym];
     if (!v) {
       if (g.status === 'error') {
-        return `<li><div class="row row-err">${badge}<span class="row-name"><b>${m.name}</b><small>${esc(g.error)}</small></span>` +
-          `<button class="btn btn-sm" type="button" data-act="retry">Újra</button></div></li>`;
+        return `<li><div class="row">${badgeHtml(sym)}<span class="row-name">${name}<small>${esc(g.error)}</small></span>` +
+          `<button class="btn" type="button" data-act="retry">Újra</button></div></li>`;
       }
-      return `<li><div class="row row-skel" aria-hidden="true">${badge}<span class="row-name"><b>${m.name}</b><small>${m.unitLabel}</small></span>` +
-        `<span class="spark"></span><span class="skel w1"></span><span class="skel w2"></span></div></li>`;
+      return `<li><div class="row">${badgeHtml(sym)}<span class="row-name">${name}</span><span class="skel"></span></div></li>`;
     }
-    const s30 = sliceRange(v.s, 30), ch30 = changeOver(v.s, 30);
-    const dg = m.dig;
-    const stale = g.status === 'error' ? ' <span class="tag">mentett</span>' : '';
-    const liveTag = v.asset.live && v.last.d === MarketData.todayRO() ? '<span class="live" title="Aktuális ár"></span>' : '';
-    const unit = m.kind === 'crypto' ? `${m.unitLabel}` : m.unitLabel;
-    return `<li><a class="row" href="#${sym}" aria-label="${m.name}: ${fmt(v.last.v, dg)} ${v.cur}, ${pct(v.deltaPct)}">` +
-      badge +
-      `<span class="row-name"><b>${m.name}</b><small>${unit} · ${shortDate(v.last.d)}${stale}</small></span>` +
-      spark(s30, dir(ch30)) +
-      `<span class="row-val"><b class="num">${liveTag}${fmt(v.last.v, dg)}</b><small>${v.cur}</small></span>` +
-      `<span class="chip ${dir(v.delta)}" title="Változás az előző jegyzéshez képest">${pct(v.deltaPct)}</span>` +
-      `</a></li>`;
+    const price = `${fmt(v.last.v, sym === 'CRO' ? 4 : META[sym].dig)} ${money(v.cur)}`;
+    return `<li><a class="row" href="#${sym}">${badgeHtml(sym)}<span class="row-name">${name}</span>` +
+      `<span class="row-val"><b>${price}</b><small>${g.status === 'error' ? 'mentett adat, ' : ''}${pct(v.deltaPct)}</small></span></a></li>`;
   }
 
-  /* A kezdőlap fő száma: az euró árfolyama, 30 napos görbével. */
-  function heroCurve(s) {
-    const W = 320, H = 46;
-    let lo = Infinity, hi = -Infinity;
-    for (const p of s) { if (p.v < lo) lo = p.v; if (p.v > hi) hi = p.v; }
-    if (hi === lo) { hi += 1; lo -= 1; }
-    const pts = s.map((p, i) => `${(i / (s.length - 1) * W).toFixed(1)},${(3 + (hi - p.v) / (hi - lo) * (H - 6)).toFixed(1)}`);
-    return `<svg class="hero-curve" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">` +
-      `<polyline points="${pts.join(' ')}" fill="none" vector-effect="non-scaling-stroke"/></svg>`;
+  /* Az euró ege: a jel a felhőn vagy a napon ül. */
+  function sceneSvg(w) {
+    const cloud = '<path class="puff" d="M150 150a44 44 0 0 1 82-24a56 56 0 0 1 104 22a40 40 0 0 1 14 78H170a39 39 0 0 1-20-76Z"/>';
+    const far = '<path class="puff2" d="M-30 128a30 30 0 0 1 54-18a38 38 0 0 1 70 16a26 26 0 0 1 4 50H-30Z"/>';
+    const sun = (x, y, r) => {
+      let d = '';
+      for (let i = 0; i < 12; i++) {
+        const a = i * Math.PI / 6, c = Math.cos(a), k = Math.sin(a);
+        d += `M${(x + (r + 9) * c).toFixed(1)} ${(y + (r + 9) * k).toFixed(1)}L${(x + (r + 20) * c).toFixed(1)} ${(y + (r + 20) * k).toFixed(1)}`;
+      }
+      return `<circle class="sun" cx="${x}" cy="${y}" r="${r}"/><path class="ray" d="${d}" stroke-width="7" stroke-linecap="round"/>`;
+    };
+    const art = {
+      sun: sun(245, 166, 60),
+      part: sun(158, 134, 34) + cloud,
+      cloud: far + cloud,
+      rain: far + cloud + '<path class="drop" d="M192 240l-7 18M226 240l-7 18M260 240l-7 18M294 240l-7 18M328 240l-7 18" stroke-width="6" stroke-linecap="round"/>',
+      storm: far + cloud + '<path class="bolt" d="M262 220h26l-14 20h16l-36 34 10-26h-16Z"/>'
+    }[w];
+    return `<svg class="scene" viewBox="0 76 390 ${w === 'rain' || w === 'storm' ? 204 : 172}" aria-hidden="true">${art}<text x="${w === 'sun' ? 245 : 243}" y="${w === 'sun' ? 199 : 204}">€</text></svg>`;
   }
   function renderHero() {
     const host = $('hero'), v = view('EUR');
     if (!v) {
-      host.innerHTML = groupState('EUR').status === 'error'
+      host.innerHTML = sceneSvg('cloud') + (groupState('EUR').status === 'error'
         ? '<p class="hero-label">Az euró árfolyama most nem érhető el.</p>'
-        : '<p class="hero-label">Egy euró ma</p><span class="skel hero-skel"></span>';
+        : '<p class="hero-label">Euró</p><p class="hero-line"><span class="hero-num">–</span></p>');
       return;
     }
-    const s30 = sliceRange(v.s, 30), ch30 = changeOver(v.s, 30);
-    host.innerHTML =
-      `<a class="hero-link" href="#EUR" aria-label="Euró: ${fmt(v.last.v, 4)} lej, részletek">` +
-      `<p class="hero-label">Egy euró ma</p>` +
-      `<p class="hero-num gold">${fmt(v.last.v, 4)}</p>` +
-      `<p class="hero-cur">lej</p></a>` +
-      `<p class="hero-change"><span class="${dir(v.delta)}">${pct(v.deltaPct)}</span> az előző jegyzés óta, ` +
-      `<span class="${dir(ch30)}">${pct(ch30)}</span> egy hónap alatt</p>` +
-      (s30.length > 1 ? heroCurve(s30) : '');
+    const w = weather(v.deltaPct), t = zoneTitle(w);
+    host.innerHTML = `<a class="hero-link" href="#EUR">${sceneSvg(w)}` +
+      `<p class="hero-label">Euró: ${t[0].toLowerCase() + t.slice(1)}</p>` +
+      `<p class="hero-line"><span class="hero-num">${fmt(v.last.v, 4)}</span><span class="hero-change">${pct(v.deltaPct)}</span></p></a>`;
   }
 
+  const curButtons = () => ['USD', 'RON'].map(c =>
+    `<button type="button" data-cur="${c}" aria-pressed="${prefs.cryptoCur === c}">${c === 'USD' ? 'dollár' : 'lej'}</button>`).join('');
+
   function renderHome() {
-    $('today').textContent = new Date().toLocaleDateString('hu-HU', {
-      timeZone: 'Europe/Bucharest', year: 'numeric', month: 'long', day: 'numeric', weekday: 'long'
-    });
     renderHero();
-    $('lists').innerHTML = GROUPS.map(gr => {
-      const sub = gr.id === 'crypto'
-        ? `<span class="seg seg-mini" role="group" aria-label="Kripto pénznem">${['USD', 'RON'].map(c =>
-          `<button type="button" data-cur="${c}" aria-pressed="${prefs.cryptoCur === c}">${c}</button>`).join('')}</span>`
-        : `<span class="group-sub">${gr.sub}</span>`;
-      return `<section class="group"><div class="group-head"><h2>${gr.title}</h2>${sub}</div>` +
-        `<ul class="rows">${gr.syms.map(rowHtml).join('')}</ul></section>`;
-    }).join('');
+    const by = {}, wait = [];
+    for (const sym of ORDER) {
+      const v = view(sym);
+      if (!v) { wait.push(sym); continue; }
+      const w = weather(v.deltaPct);
+      (by[w] = by[w] || []).push(sym);
+    }
+    const zone = (id, title, syms) => `<section class="zone z-${id}" style="flex-grow:${syms.length}"><h2>${title}</h2><ul>${syms.map(rowHtml).join('')}</ul></section>`;
+    $('lists').innerHTML = ZONES.filter(z => by[z.id]).map(z => zone(z.id, z.title, by[z.id])).join('') +
+      (wait.length ? zone('wait', state.loading ? 'Most töltődik' : 'Most nem elérhető', wait) : '');
+    $('curSeg').innerHTML = curButtons();
     renderConverter();
   }
 
   /* ---------- Átváltó ---------- */
-  const CONV = [['RON', 'Román lej'], ['EUR', 'Euró'], ['USD', 'Amerikai dollár'], ['GBP', 'Angol font'], ['HUF', 'Magyar forint'],
-    ['XAU', 'Arany (gramm)'], ['BTC', 'Bitcoin'], ['ETH', 'Ethereum'], ['CRO', 'Cronos']];
+  const CONV = [['RON', 'Román lej', 'lej'], ['EUR', 'Euró', 'euró'], ['USD', 'Amerikai dollár', 'dollár'], ['GBP', 'Angol font', 'font'], ['HUF', 'Magyar forint', 'forint'],
+    ['XAU', 'Arany (gramm)', 'gramm arany'], ['BTC', 'Bitcoin', 'bitcoin'], ['ETH', 'Ethereum', 'ether'], ['CRO', 'Cronos', 'cronos']];
+  const word = code => CONV.find(c => c[0] === code)[2];
   function initConverter() {
-    const opts = CONV.map(([c, n]) => `<option value="${c}">${c} – ${n}</option>`).join('');
+    const opts = CONV.map(([c, n]) => `<option value="${c}">${n}</option>`).join('');
     $('cFrom').innerHTML = opts; $('cTo').innerHTML = opts;
     $('cFrom').value = prefs.from; $('cTo').value = prefs.to; $('cAmt').value = prefs.amount;
     $('cAmt').addEventListener('input', () => { prefs.amount = $('cAmt').value; savePrefs(); renderConverter(); });
     $('cFrom').addEventListener('change', () => { prefs.from = $('cFrom').value; savePrefs(); renderConverter(); });
     $('cTo').addEventListener('change', () => { prefs.to = $('cTo').value; savePrefs(); renderConverter(); });
+    $('convBtn').addEventListener('click', () => {
+      const open = $('convBody').hidden;
+      $('convBody').hidden = !open;
+      $('convBtn').textContent = open ? 'Kész' : 'Átváltás';
+      $('convBtn').setAttribute('aria-expanded', String(open));
+      if (open) { $('cAmt').focus({ preventScroll: true }); $('cAmt').select(); }
+    });
     $('cSwap').addEventListener('click', () => {
       [prefs.from, prefs.to] = [prefs.to, prefs.from];
       $('cFrom').value = prefs.from; $('cTo').value = prefs.to; savePrefs(); renderConverter();
@@ -293,20 +297,18 @@
       out.textContent = '–'; rate.textContent = 'Az árfolyam még töltődik vagy nem elérhető.'; return;
     }
     const r = a / b;
-    out.innerHTML = Number.isFinite(amt) ? `${smart(amt * r)} <small>${prefs.to}</small>` : '–';
-    rate.textContent = `1 ${prefs.from} = ${smart(r)} ${prefs.to}` + (prefs.from !== prefs.to ? ` · 1 ${prefs.to} = ${smart(1 / r)} ${prefs.from}` : '');
+    out.textContent = Number.isFinite(amt) ? `${nf(0, 8).format(amt)} ${word(prefs.from)} = ${smart(amt * r)} ${word(prefs.to)}` : 'Írj be egy összeget';
+    rate.textContent = prefs.from === prefs.to ? '' : `1 ${word(prefs.from)} = ${smart(r)} ${word(prefs.to)}, 1 ${word(prefs.to)} = ${smart(1 / r)} ${word(prefs.from)}`;
   }
 
   /* ---------- Részletek ---------- */
   function renderDetail(sym) {
     const host = $('detail');
     const m = META[sym], v = view(sym), g = groupState(sym);
-    const badge = `<span class="badge badge-lg b-${sym.toLowerCase()}" aria-hidden="true">${m.badge}</span>`;
     const curToggle = m.kind === 'crypto'
-      ? `<span class="seg" role="group" aria-label="Pénznem">${['USD', 'RON'].map(c =>
-        `<button type="button" data-cur="${c}" aria-pressed="${prefs.cryptoCur === c}">${c}</button>`).join('')}</span>` : '';
+      ? `<span class="seg" role="group" aria-label="Pénznem">${curButtons()}</span>` : '';
     const head = `<a class="back" href="#">← Árfolyamok</a>` +
-      `<header class="d-head">${badge}<div class="d-title"><h1>${m.name}</h1><p>${sym}/${v ? v.cur : (m.kind === 'crypto' ? prefs.cryptoCur : 'RON')} · ${m.unitLabel}</p></div>${curToggle}</header>`;
+      `<header class="d-head">${badgeHtml(sym)}<div class="d-title"><h1>${m.name}</h1><p>${m.unitLabel}</p></div>${curToggle}</header>`;
 
     if (!v) {
       host.innerHTML = head + (g.status === 'error'
@@ -322,7 +324,7 @@
     for (const p of r) { if (p.v < lo.v) lo = p; if (p.v > hi.v) hi = p; sum += p.v; }
     const rChange = last.v - first.v, rPct = rChange / first.v * 100;
     const today = MarketData.todayRO();
-    const asOf = v.asset.live && v.last.d === today ? 'Aktuális ár · ' + timeOf(v.asset.fetchedAt || Date.now()) : 'Jegyzés: ' + longDate(v.last.d) + ', ' + dayName(v.last.d);
+    const asOf = v.asset.live && v.last.d === today ? 'Aktuális ár, ' + timeOf(v.asset.fetchedAt || Date.now()) : 'Jegyzés: ' + longDate(v.last.d) + ', ' + dayName(v.last.d);
     const quick = RANGES.map(([d, l]) => {
       const c = changeOver(v.s, d);
       return `<li><span>${l}</span><b class="${dir(c)}">${pct(c)}</b></li>`;
@@ -331,10 +333,11 @@
     host.innerHTML = head +
       `<div class="d-top">
         <div class="d-price">
-          <div class="d-num"><span class="num">${fmt(v.last.v, dg)}</span><span class="cur">${v.cur}</span></div>
-          <p class="d-change"><span class="chip ${dir(v.delta)}">${signed(v.delta, dg)} · ${pct(v.deltaPct)}</span>
+          <p class="d-weather">${zoneTitle(weather(v.deltaPct))}</p>
+          <div class="d-num"><span class="num">${fmt(v.last.v, dg)}</span><span class="cur">${money(v.cur)}</span></div>
+          <p class="d-change"><span class="chip">${signed(v.delta, dg)} ${money(v.cur)} (${pct(v.deltaPct)})</span>
             <span class="muted">${v.prev ? 'előző: ' + shortDate(v.prev.d) : ''}</span></p>
-          <p class="muted d-asof">${asOf}${g.status === 'error' ? ' · <span class="tag">mentett adat</span>' : ''}</p>
+          <p class="muted d-asof">${asOf}${g.status === 'error' ? ', <span class="tag">mentett adat</span>' : ''}</p>
         </div>
         <ul class="quick" aria-label="Változás időszakonként">${quick}</ul>
       </div>
@@ -353,7 +356,7 @@
         </dl>
       </div>
       <section class="card hist">
-        <div class="hist-head"><h2>Napi adatok</h2><button class="btn btn-sm" type="button" data-act="csv">CSV letöltés</button></div>
+        <div class="hist-head"><h2>Napi adatok</h2><button class="btn" type="button" data-act="csv">CSV letöltés</button></div>
         <div id="histTable"></div>
       </section>
       <p class="note">${NOTES[m.kind]}<br>Forrás: ${esc(v.asset.source || '')}</p>`;
@@ -373,7 +376,7 @@
         `<td class="num ${dir(d)}">${signed(d, dg)}<small>${pct(dp)}</small></td></tr>`;
     }).join('');
     const more = rows.length > shown.length
-      ? `<button class="btn btn-ghost more" type="button" data-act="more">Továbbiak (${rows.length - shown.length})</button>` : '';
+      ? `<button class="btn more" type="button" data-act="more">Továbbiak (${rows.length - shown.length})</button>` : '';
     $('histTable').innerHTML = `<table><thead><tr><th>Dátum</th><th>Árfolyam (${v.cur})</th><th>Változás</th></tr></thead><tbody>${body}</tbody></table>${more}`;
   }
 
@@ -490,6 +493,11 @@
   function render(changedGroup) {
     renderStatus();
     const sym = state.route;
+    const sky = view(sym || 'EUR');
+    document.body.dataset.w = weather(sky ? sky.deltaPct : NaN);
+    document.body.dataset.view = sym ? 'detail' : 'home';
+    $('today').textContent = new Date().toLocaleDateString('hu-HU', { timeZone: 'Europe/Bucharest', month: 'long', day: 'numeric', weekday: 'long' });
+    applyThemeColor();
     if (!sym) { renderHome(); return; }
     // részletnézetben csak akkor rajzolunk újra, ha az aktuális eszközt érinti a frissítés
     const g = META[sym].group;
@@ -507,9 +515,9 @@
   }
   function toggleTheme() {
     const root = document.documentElement;
-    const isDark = root.dataset.theme !== 'light'; // a sötét márvány az alapértelmezett
+    const isDark = root.dataset.theme === 'dark';
     root.dataset.theme = isDark ? 'light' : 'dark';
-    try { localStorage.setItem('ngm-theme', root.dataset.theme); } catch (e) {}
+    try { localStorage.setItem('ngm-theme-3', root.dataset.theme); } catch (e) {}
     applyThemeColor();
     if (state.route) renderDetail(state.route);
   }
